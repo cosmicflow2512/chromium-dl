@@ -17,7 +17,7 @@ Instanz (gleiches Profil) und oeffnet die URL dort als neuen Tab.
 Nur Python-Standardbibliothek, keine Abhaengigkeiten.
 
 Umgebungsvariablen:
-  TARGET_CONTAINER  nur Sidecar: Name des Chromium-Containers, z.B. Chromium-Web
+  TARGET_CONTAINER  nur Sidecar: Name des Chromium-Containers, z.B. Chromium-DL
   PORT              Port der Weboberflaeche (Standard 8099)
   PASSWORD          optional: Passwort (HTTP Basic Auth, Benutzername egal)
   DOCKER_SOCKET     Standard /var/run/docker.sock

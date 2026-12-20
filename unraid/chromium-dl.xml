@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>Chromium-Web</Name>
+  <Name>Chromium-DL</Name>
   <Repository>ghcr.io/cosmicflow2512/chromium-dl:latest</Repository>
   <Registry>https://github.com/cosmicflow2512/chromium-dl/pkgs/container/chromium-dl</Registry>
   <Network>bridge</Network>

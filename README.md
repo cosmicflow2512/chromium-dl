@@ -23,11 +23,11 @@ für Chromium-Updates.
    (Token mit `read:packages`) anmelden.
 2. Template auf Unraid laden, im Unraid-Terminal:
    ```bash
-   wget -O /boot/config/plugins/dockerMan/templates-user/my-Chromium-Web.xml https://raw.githubusercontent.com/cosmicflow2512/chromium-dl/main/unraid/chromium-dl.xml
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-Chromium-DL.xml https://raw.githubusercontent.com/cosmicflow2512/chromium-dl/main/unraid/chromium-dl.xml
    ```
-   Danach unter Docker → **Add Container** → Template **Chromium-Web** auswählen,
-   die Pfade prüfen und auf **Apply** klicken. Ein bestehender Container mit dem Namen
-   `Chromium-Web` wird dabei ersetzt.
+   Danach unter Docker → **Add Container** → Template **Chromium-DL** auswählen,
+   die Pfade prüfen und auf **Apply** klicken. Läuft noch ein alter Chromium-Container
+   auf denselben Ports, den vorher stoppen.
 3. Das Profil unter `/data` bleibt erhalten, wenn derselbe Pfad wie bisher gemappt ist.
 
 ## Variablen
@@ -92,5 +92,5 @@ docker build -t chromium-dl .
 ```
 
 ```bash
-docker run -d --name Chromium-Web --user 99:100 --shm-size=1g -p 6081:6081 -p 8099:8099 -v ./data:/data -v ./downloads:/downloads chromium-dl
+docker run -d --name Chromium-DL --user 99:100 --shm-size=1g -p 6081:6081 -p 8099:8099 -v ./data:/data -v ./downloads:/downloads chromium-dl
 ```
