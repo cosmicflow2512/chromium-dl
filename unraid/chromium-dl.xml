@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Chromium-Web</Name>
+  <Repository>ghcr.io/cosmicflow2512/chromium-dl:latest</Repository>
+  <Registry>https://github.com/cosmicflow2512/chromium-dl/pkgs/container/chromium-dl</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/cosmicflow2512/chromium-dl/issues</Support>
+  <Project>https://github.com/cosmicflow2512/chromium-dl</Project>
+  <Overview>Chromium mit Oberflaeche im Browser (noVNC). Link-Opener auf Port 8099: Link einfuegen, oeffnet sich als neuer Tab. Downloads nach /downloads, ZIP/RAR/7z werden automatisch entpackt.</Overview>
+  <Category>Tools:</Category>
+  <WebUI>http://[IP]:[PORT:6081]/vnc.html?autoconnect=1&amp;resize=scale</WebUI>
+  <Icon>https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/chromium.png</Icon>
+  <ExtraParams>--user 99:100 --shm-size=1g --memory=2g --restart=unless-stopped</ExtraParams>
+  <Config Name="noVNC" Target="6081" Default="6072" Mode="tcp" Description="Web-Oberflaeche (Browser)" Type="Port" Display="always" Required="true" Mask="false">6072</Config>
+  <Config Name="Link-Opener" Target="8099" Default="8099" Mode="tcp" Description="Link einfuegen, oeffnet sich in Chromium" Type="Port" Display="always" Required="true" Mask="false">8099</Config>
+  <Config Name="Downloads" Target="/downloads" Default="/mnt/user/downloads/" Mode="rw" Description="Download-Ordner" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/downloads/</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/chromium-web/data" Mode="rw" Description="Chromium-Profil (Extensions, Logins, Lesezeichen)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/chromium-web/data</Config>
+  <Config Name="VNC_PASSWORD" Target="VNC_PASSWORD" Default="" Mode="" Description="Passwort fuer die Weboberflaeche (leer = ohne)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="PASSWORD" Target="PASSWORD" Default="" Mode="" Description="Passwort fuer den Link-Opener (leer = ohne)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="EXTRACT_ENABLED" Target="EXTRACT_ENABLED" Default="true" Mode="" Description="ZIP/RAR/7z automatisch entpacken" Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="EXTRACT_DELETE" Target="EXTRACT_DELETE" Default="false" Mode="" Description="Archiv nach erfolgreichem Entpacken loeschen" Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+  <Config Name="SCREEN" Target="SCREEN" Default="1920x1080" Mode="" Description="Aufloesung" Type="Variable" Display="advanced" Required="true" Mask="false">1920x1080</Config>
+  <Config Name="UMASK" Target="UMASK" Default="000" Mode="" Description="umask fuer Downloads" Type="Variable" Display="advanced" Required="false" Mask="false">000</Config>
+</Container>

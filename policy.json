@@ -1,0 +1,6 @@
+{
+  "DownloadDirectory": "/downloads",
+  "PromptForDownloadLocation": false,
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false
+}

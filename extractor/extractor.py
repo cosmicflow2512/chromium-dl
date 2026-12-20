@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Entpackt fertige Downloads (zip, rar, 7z) automatisch mit unar.
+
+- Laufende Chromium-Downloads heissen *.crdownload und werden ignoriert.
+- Eine Datei gilt als fertig, wenn ihre Groesse ueber zwei Durchlaeufe gleich bleibt.
+- Mehrteilige RAR-Archive: nur der erste Teil (.part1.rar / .part01.rar)
+  wird entpackt. Fehlt noch ein Teil, wird es spaeter erneut versucht.
+- Ziel: Ordner mit dem Namen des Archivs neben dem Archiv.
+- Bereits verarbeitete Archive merkt sich das Skript in einer Statusdatei.
+- Bei Fehlern werden halb entpackte Reste entfernt. Passwortgeschuetzte
+  Archive werden nur gemeldet und nicht erneut versucht.
+
+Umgebungsvariablen:
+  EXTRACT_ENABLED   true/false (Standard true)
+  EXTRACT_DIR       zu ueberwachender Ordner (Standard /downloads)
+  EXTRACT_DELETE    Archiv(e) nach Erfolg loeschen, true/false (Standard false)
+  EXTRACT_INTERVAL  Sekunden zwischen den Durchlaeufen (Standard 15)
+  EXTRACT_STATE     Statusdatei (Standard $HOME/extractor-state.json)
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+def env_bool(name, default):
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "ja", "on")
+
+ENABLED = env_bool("EXTRACT_ENABLED", "true")
+ROOT = os.environ.get("EXTRACT_DIR", "/downloads")
+DELETE = env_bool("EXTRACT_DELETE", "false")
+INTERVAL = int(os.environ.get("EXTRACT_INTERVAL", "15"))
+STATE = os.environ.get("EXTRACT_STATE", os.path.join(os.environ.get("HOME", "/data"), "extractor-state.json"))
+RETRY_AFTER = 300  # fehlgeschlagene Archive fruehestens nach 5 min erneut
+
+PART_RE = re.compile(r"\.part(\d+)\.rar$", re.I)
+ARCHIVE_RE = re.compile(r"\.(zip|rar|7z)$", re.I)
+
+
+def log(msg):
+    print(f"[entpacker] {msg}", flush=True)
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, STATE)
+
+
+def is_first_volume(name):
+    m = PART_RE.search(name)
+    return m is None or int(m.group(1)) == 1
+
+
+def volumes_of(path):
+    """Alle Dateien, die zu diesem Archiv gehoeren (fuer Loeschen/Groessencheck)."""
+    d, name = os.path.split(path)
+    m = PART_RE.search(name)
+    if not m:
+        return [path]
+    stem = name[:m.start()]
+    rx = re.compile(re.escape(stem) + r"\.part\d+\.rar$", re.I)
+    return sorted(os.path.join(d, n) for n in os.listdir(d) if rx.match(n))
+
+
+def target_dir(path):
+    d, name = os.path.split(path)
+    m = PART_RE.search(name)
+    base = name[:m.start()] if m else ARCHIVE_RE.sub("", name)
+    return os.path.join(d, base)
+
+
+def extract(path):
+    out = target_dir(path)
+    existed = os.path.exists(out)
+    # -o Zielordner, -s vorhandene Dateien ueberspringen, -D keinen zusaetzlichen
+    # Unterordner anlegen (wir geben den Ordner selbst vor), -q ruhig.
+    # -p "" verhindert, dass unar bei Passwort-Archiven auf Eingabe wartet.
+    cmd = ["unar", "-q", "-s", "-D", "-p", "", "-o", out, path]
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6 * 3600)
+    ok = r.returncode == 0
+    if not ok and not existed:
+        shutil.rmtree(out, ignore_errors=True)  # halb entpackte Reste weg
+    msg = " | ".join(l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip())
+    return ok, out, msg
+
+
+def scan(state, sizes):
+    seen_sizes = {}
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [x for x in dirnames if not x.startswith(".")]
+        names = set(filenames)
+        for name in filenames:
+            if not ARCHIVE_RE.search(name) or not is_first_volume(name):
+                continue
+            path = os.path.join(dirpath, name)
+            vols = volumes_of(path)
+            # laeuft noch ein Download eines Teils in diesem Ordner?
+            if any(n.endswith(".crdownload") for n in names):
+                stem = target_dir(name)
+                if any(n.startswith(stem) and n.endswith(".crdownload") for n in names):
+                    continue
+            try:
+                sig = [(v, os.path.getsize(v), int(os.path.getmtime(v))) for v in vols]
+            except OSError:
+                continue
+            key = path
+            seen_sizes[key] = sig
+            if sizes.get(key) != sig:
+                continue  # Groesse noch nicht stabil
+            entry = state.get(key)
+            if entry and entry.get("sig") == [list(s) for s in sig]:
+                if entry.get("ok") or entry.get("final") or time.time() - entry.get("t", 0) < RETRY_AFTER:
+                    continue
+            log(f"entpacke {path}")
+            ok, out, msg = extract(path)
+            # Passwort-Archive nicht immer wieder versuchen (erst wenn sich die Datei aendert)
+            final = (not ok) and "password" in msg.lower()
+            state[key] = {"ok": ok, "final": final, "sig": [list(s) for s in sig], "t": time.time()}
+            if ok:
+                log(f"fertig -> {out}")
+                if DELETE:
+                    for v in vols:
+                        try:
+                            os.remove(v)
+                        except OSError as e:
+                            log(f"konnte {v} nicht loeschen: {e}")
+                    state.pop(key, None)
+            else:
+                hint = "passwortgeschuetzt, bitte manuell entpacken" if final else f"neuer Versuch in {RETRY_AFTER // 60} min"
+                log(f"FEHLER bei {path}: {msg[-500:] or 'unbekannt'} ({hint})")
+            save_state(state)
+    # Eintraege zu nicht mehr vorhandenen Archiven aufraeumen
+    for k in [k for k in state if not os.path.exists(k)]:
+        state.pop(k)
+    return seen_sizes
+
+
+def main():
+    if not ENABLED:
+        log("deaktiviert (EXTRACT_ENABLED=false)")
+        return
+    log(f"ueberwache {ROOT} alle {INTERVAL}s, Archive loeschen: {DELETE}")
+    state = load_state()
+    sizes = {}
+    while True:
+        try:
+            sizes = scan(state, sizes)
+        except Exception as e:  # Watcher soll nie sterben
+            log(f"Fehler im Durchlauf: {e}")
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
