@@ -21,10 +21,13 @@ für Chromium-Updates.
 1. Das Paket ist nach dem ersten Build privat. Entweder unter GitHub → Packages →
    Package settings auf **Public** stellen oder auf Unraid mit `docker login ghcr.io`
    (Token mit `read:packages`) anmelden.
-2. `unraid/chromium-dl.xml` nach `/boot/config/plugins/dockerMan/templates-user/my-Chromium-Web.xml`
-   kopieren. Danach unter Docker → Add Container → Template **Chromium-Web** auswählen.
-   Alternativ den bestehenden Container bearbeiten: Repository auf `ghcr.io/cosmicflow2512/chromium-dl:latest`
-   ändern und den Port 8099 sowie die Variablen unten ergänzen.
+2. Template auf Unraid laden, im Unraid-Terminal:
+   ```bash
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-Chromium-Web.xml https://raw.githubusercontent.com/cosmicflow2512/chromium-dl/main/unraid/chromium-dl.xml
+   ```
+   Danach unter Docker → **Add Container** → Template **Chromium-Web** auswählen,
+   die Pfade prüfen und auf **Apply** klicken. Ein bestehender Container mit dem Namen
+   `Chromium-Web` wird dabei ersetzt.
 3. Das Profil unter `/data` bleibt erhalten, wenn derselbe Pfad wie bisher gemappt ist.
 
 ## Variablen
