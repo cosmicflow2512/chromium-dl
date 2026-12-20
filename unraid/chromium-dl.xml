@@ -16,7 +16,7 @@
   <Config Name="noVNC" Target="6081" Default="6072" Mode="tcp" Description="Web-Oberflaeche (Browser)" Type="Port" Display="always" Required="true" Mask="false">6072</Config>
   <Config Name="Link-Opener" Target="8099" Default="8099" Mode="tcp" Description="Link einfuegen, oeffnet sich in Chromium" Type="Port" Display="always" Required="true" Mask="false">8099</Config>
   <Config Name="Downloads" Target="/downloads" Default="/mnt/user/downloads/" Mode="rw" Description="Download-Ordner" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/downloads/</Config>
-  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/chromium-web/data" Mode="rw" Description="Chromium-Profil (Extensions, Logins, Lesezeichen)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/chromium-web/data</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/cache/appdata/chromium-web/data" Mode="rw" Description="Chromium-Profil (Extensions, Logins, Lesezeichen)" Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/chromium-web/data</Config>
   <Config Name="VNC_PASSWORD" Target="VNC_PASSWORD" Default="" Mode="" Description="Passwort fuer die Weboberflaeche (leer = ohne)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="PASSWORD" Target="PASSWORD" Default="" Mode="" Description="Passwort fuer den Link-Opener (leer = ohne)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="EXTRACT_ENABLED" Target="EXTRACT_ENABLED" Default="true" Mode="" Description="ZIP/RAR/7z automatisch entpacken" Type="Variable" Display="always" Required="false" Mask="false">true</Config>
