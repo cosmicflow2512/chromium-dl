@@ -28,7 +28,7 @@ fi
 # shellcheck disable=SC2086
 x11vnc -display "$DISPLAY" -forever -shared -localhost -rfbport 5900 $VNC_AUTH -quiet &
 
-websockify --web /usr/share/novnc "${NOVNC_PORT:-6081}" localhost:5900 &
+websockify --web /usr/share/novnc "${NOVNC_PORT:-6081}" 127.0.0.1:5900 &
 
 python3 -u /opt/link-opener/app.py &
 python3 -u /opt/extractor/extractor.py &
