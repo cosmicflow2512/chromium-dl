@@ -12,7 +12,7 @@
   <ReadMe>https://github.com/cosmicflow2512/chromium-dl#readme</ReadMe>
   <Overview>Chromium mit Oberflaeche im Browser (noVNC) fuer Downloads von One-Click-Hostern. Link-Opener auf Port 8099: Link einfuegen, er oeffnet sich als neuer Tab im laufenden Chromium. Downloads landen in /downloads, fertige ZIP-, RAR- und 7z-Archive werden automatisch entpackt.</Overview>
   <Category>Tools: Downloaders:</Category>
-  <WebUI>http://[IP]:[PORT:6081]/vnc.html?autoconnect=1&amp;resize=scale</WebUI>
+  <WebUI>http://[IP]:[PORT:6081]/?autoconnect=1&amp;resize=scale</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/cosmicflow2512/chromium-dl/main/unraid/chromium-dl.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/chromium.png</Icon>
   <ExtraParams>--user 99:100 --shm-size=1g --memory=2g --restart=unless-stopped</ExtraParams>

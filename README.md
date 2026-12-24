@@ -76,6 +76,14 @@ Repo braucht das nicht.
 - Bei Fehlern werden halb entpackte Reste entfernt. Status und Fehler stehen im Container-Log.
 - Alte RAR-Mehrteiler (`.rar` + `.r00`, `.r01` …) sind ungetestet.
 
+## Fehlerbehebung
+
+**`this._sock.sendString is not a function`:** Der Browser mischt gecachte noVNC-Dateien eines
+früheren Containers (gleiche IP und gleicher Port) mit den aktuellen. noVNC über
+`http://<server>:<port>/` öffnen, nicht direkt über `/vnc.html`. Die Startseite leitet auf einen
+Pfad mit noVNC-Version weiter und umgeht so den alten Cache. Alternativ die Websitedaten für
+diese Adresse im Browser löschen.
+
 ## Sicherheit
 
 - **Nicht ins Internet freigeben.** Für unterwegs ein VPN nutzen (WireGuard, Tailscale).
