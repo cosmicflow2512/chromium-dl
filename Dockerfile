@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Downloads ohne Nachfrage nach /downloads (Chromium-Enterprise-Policy)
 COPY policy.json /etc/chromium/policies/managed/chromium-dl.json
+# Startseite, leitet auf den versionierten noVNC-Pfad weiter
+COPY novnc-index.html /usr/share/novnc/index.html
 COPY start.sh /usr/local/bin/start.sh
 COPY link-opener/app.py /opt/link-opener/app.py
 COPY extractor/extractor.py /opt/extractor/extractor.py
@@ -21,7 +23,10 @@ RUN chmod 755 /usr/local/bin/start.sh \
     && mkdir -p /data /downloads /tmp/.X11-unix \
     && chmod 1777 /tmp/.X11-unix \
     && chmod 777 /data /downloads \
-    && ln -sf vnc.html /usr/share/novnc/index.html
+    && v="$(dpkg-query -W -f='${Version}' novnc | tr -c 'A-Za-z0-9.\n' '-')" \
+    && ln -s . "/usr/share/novnc/novnc-$v" \
+    && sed -i "s/@VERSION@/$v/" /usr/share/novnc/index.html \
+    && chmod 644 /usr/share/novnc/index.html
 
 ENV HOME=/data \
     DISPLAY=:1 \

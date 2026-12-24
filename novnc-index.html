@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>noVNC</title>
+<!-- Leitet auf einen Pfad mit noVNC-Version weiter. Sonst mischt der Browser gecachte
+     Dateien einer anderen noVNC-Version (gleicher Host und Port) mit den aktuellen. -->
+<script>location.replace("/novnc-@VERSION@/vnc.html" + location.search + location.hash);</script>
+<noscript>noVNC braucht JavaScript.</noscript>

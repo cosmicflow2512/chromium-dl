@@ -36,6 +36,7 @@ für Chromium-Updates.
 |---|---|---|
 | `VNC_PASSWORD` | leer | Passwort für noVNC (leer = ohne) |
 | `PASSWORD` | leer | Passwort für den Link-Opener (HTTP Basic Auth, Benutzername egal) |
+| `NOVNC_PUBLIC_PORT` | `6081` | Host-Port von noVNC, für den Link auf der Link-Opener-Seite (Unraid-Template: `6072`) |
 | `SCREEN` | `1920x1080` | Auflösung des virtuellen Bildschirms |
 | `UMASK` | `000` | umask für neue Dateien |
 | `EXTRACT_ENABLED` | `true` | automatisches Entpacken an/aus |
@@ -49,6 +50,9 @@ Empfohlene Extra Parameters: `--user 99:100 --shm-size=1g --restart=unless-stopp
 
 - `http://<server>:8099/` öffnen, Link einfügen, auf **Öffnen** tippen.
   Am besten als Lesezeichen auf dem Home-Bildschirm.
+- Auf Unraid öffnet Rechtsklick → **WebUI** diese Seite. Der Knopf **Chromium anzeigen (noVNC)**
+  führt zur Chromium-Oberfläche. Wird der Host-Port von noVNC geändert, auch
+  `NOVNC_PUBLIC_PORT` anpassen.
 - Direktaufruf: `http://<server>:8099/?url=<Link>`. Steht Text vor dem Link, wird er
   ignoriert, es zählt der erste `http(s)://`-Link.
 - **iPhone, Teilen-Menü:** Kurzbefehl mit „URL kodieren“ (Kurzbefehl-Eingabe) und
@@ -75,6 +79,14 @@ Repo braucht das nicht.
 - Passwortgeschützte Archive werden nur im Log gemeldet und müssen manuell entpackt werden.
 - Bei Fehlern werden halb entpackte Reste entfernt. Status und Fehler stehen im Container-Log.
 - Alte RAR-Mehrteiler (`.rar` + `.r00`, `.r01` …) sind ungetestet.
+
+## Fehlerbehebung
+
+**`this._sock.sendString is not a function`:** Der Browser mischt gecachte noVNC-Dateien eines
+früheren Containers (gleiche IP und gleicher Port) mit den aktuellen. noVNC über
+`http://<server>:<port>/` öffnen, nicht direkt über `/vnc.html`. Die Startseite leitet auf einen
+Pfad mit noVNC-Version weiter und umgeht so den alten Cache. Alternativ die Websitedaten für
+diese Adresse im Browser löschen.
 
 ## Sicherheit
 
