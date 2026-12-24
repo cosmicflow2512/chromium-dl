@@ -21,6 +21,8 @@ Umgebungsvariablen:
   PORT              Port der Weboberflaeche (Standard 8099)
   PASSWORD          optional: Passwort (HTTP Basic Auth, Benutzername egal)
   DOCKER_SOCKET     Standard /var/run/docker.sock
+  NOVNC_PUBLIC_PORT von aussen erreichbarer noVNC-Port fuer den Link auf der Seite
+                    (lokal Standard NOVNC_PORT bzw. 6081, Sidecar: leer = kein Link)
 """
 import base64
 import html
@@ -37,6 +39,8 @@ TARGET = os.environ.get("TARGET_CONTAINER", "").strip()
 PORT = int(os.environ.get("PORT", "8099"))
 PASSWORD = os.environ.get("PASSWORD", "")
 SOCK = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
+NOVNC_PUBLIC_PORT = os.environ.get("NOVNC_PUBLIC_PORT", "").strip() or (
+    "" if TARGET else os.environ.get("NOVNC_PORT", "6081"))
 
 # Schritt 1 (als root): Chromium-Hauptprozess ueber die oeffentlich lesbare
 # cmdline finden (der ohne --type=, also nicht Renderer/GPU/Zygote) und
@@ -184,6 +188,7 @@ PAGE = """<!DOCTYPE html>
  h1{font-size:1.2rem;margin:0 0 16px}
  input{width:100%;box-sizing:border-box;font-size:1.05rem;padding:14px;border-radius:10px;border:1px solid #444;background:#1c1c1c;color:#eee}
  button{width:100%;margin-top:12px;font-size:1.1rem;padding:14px;border:0;border-radius:10px;background:#3b82f6;color:#fff}
+ a.vnc{display:block;margin-top:12px;font-size:1.1rem;padding:14px;border-radius:10px;border:1px solid #444;color:#eee;text-align:center;text-decoration:none}
  .msg{margin-top:16px;padding:12px;border-radius:10px}
  .ok{background:#14532d}.err{background:#7f1d1d}
  small{color:#888;display:block;margin-top:20px;word-break:break-all}
@@ -193,6 +198,7 @@ PAGE = """<!DOCTYPE html>
  <input name="url" type="url" inputmode="url" placeholder="https://..." autofocus required autocomplete="off">
  <button type="submit">Oeffnen</button>
 </form>
+__VNC__
 __MSG__
 <small>Direktaufruf: __BASE__?url=&lt;Link&gt;</small>
 </body></html>"""
@@ -232,7 +238,23 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, msg="", ok=True):
         box = f'<div class="msg {"ok" if ok else "err"}">{html.escape(msg)}</div>' if msg else ""
         base = f"http://{html.escape(self.headers.get('Host', ''))}/"
-        self._send(200, PAGE.replace("__MSG__", box).replace("__BASE__", base))
+        page = PAGE.replace("__VNC__", self._vnc_link()).replace("__BASE__", base)
+        self._send(200, page.replace("__MSG__", box))
+
+    def _vnc_link(self):
+        """Link zu noVNC: gleicher Host wie diese Seite, anderer Port."""
+        if not NOVNC_PUBLIC_PORT:
+            return ""
+        try:
+            host = urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname
+        except ValueError:
+            host = None
+        if not host:
+            return ""
+        if ":" in host:
+            host = f"[{host}]"
+        url = f"http://{host}:{NOVNC_PUBLIC_PORT}/?autoconnect=1&resize=scale"
+        return f'<a class="vnc" href="{html.escape(url)}" target="novnc">Chromium anzeigen (noVNC)</a>'
 
     def _handle(self, raw_url):
         url = clean_url(raw_url)

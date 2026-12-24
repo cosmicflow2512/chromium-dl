@@ -36,6 +36,7 @@ für Chromium-Updates.
 |---|---|---|
 | `VNC_PASSWORD` | leer | Passwort für noVNC (leer = ohne) |
 | `PASSWORD` | leer | Passwort für den Link-Opener (HTTP Basic Auth, Benutzername egal) |
+| `NOVNC_PUBLIC_PORT` | `6081` | Host-Port von noVNC, für den Link auf der Link-Opener-Seite (Unraid-Template: `6072`) |
 | `SCREEN` | `1920x1080` | Auflösung des virtuellen Bildschirms |
 | `UMASK` | `000` | umask für neue Dateien |
 | `EXTRACT_ENABLED` | `true` | automatisches Entpacken an/aus |
@@ -49,6 +50,9 @@ Empfohlene Extra Parameters: `--user 99:100 --shm-size=1g --restart=unless-stopp
 
 - `http://<server>:8099/` öffnen, Link einfügen, auf **Öffnen** tippen.
   Am besten als Lesezeichen auf dem Home-Bildschirm.
+- Auf Unraid öffnet Rechtsklick → **WebUI** diese Seite. Der Knopf **Chromium anzeigen (noVNC)**
+  führt zur Chromium-Oberfläche. Wird der Host-Port von noVNC geändert, auch
+  `NOVNC_PUBLIC_PORT` anpassen.
 - Direktaufruf: `http://<server>:8099/?url=<Link>`. Steht Text vor dem Link, wird er
   ignoriert, es zählt der erste `http(s)://`-Link.
 - **iPhone, Teilen-Menü:** Kurzbefehl mit „URL kodieren“ (Kurzbefehl-Eingabe) und
