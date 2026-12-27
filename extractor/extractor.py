@@ -9,7 +9,10 @@ ZIP und 7z mit 7-Zip (7zz). Beide koennen Dateien ueber 4 GB.
 - Ziel: Ordner mit dem Namen des Archivs neben dem Archiv.
 - Bereits verarbeitete Archive merkt sich das Skript in einer Statusdatei.
 - Bei Fehlern werden halb entpackte Reste entfernt. Passwortgeschuetzte
-  Archive werden nur gemeldet und nicht erneut versucht.
+  Archive werden nicht automatisch erneut versucht.
+- Status der letzten Archive steht in $HOME/extractor-status.json (fuer die
+  Link-Opener-Seite). Ueber $HOME/extractor-requests.json kann die Seite einen
+  neuen Versuch anstossen, optional mit Passwort.
 
 Umgebungsvariablen:
   EXTRACT_ENABLED   true/false (Standard true)
@@ -18,6 +21,7 @@ Umgebungsvariablen:
   EXTRACT_INTERVAL  Sekunden zwischen den Durchlaeufen (Standard 15)
   EXTRACT_STATE     Statusdatei (Standard $HOME/extractor-state.json)
 """
+import fcntl
 import json
 import os
 import re
@@ -34,6 +38,12 @@ ROOT = os.environ.get("EXTRACT_DIR", "/downloads")
 DELETE = env_bool("EXTRACT_DELETE", "false")
 INTERVAL = int(os.environ.get("EXTRACT_INTERVAL", "15"))
 STATE = os.environ.get("EXTRACT_STATE", os.path.join(os.environ.get("HOME", "/data"), "extractor-state.json"))
+HOME = os.environ.get("HOME", "/data")
+STATUS_FILE = os.path.join(HOME, "extractor-status.json")
+REQUEST_FILE = os.path.join(HOME, "extractor-requests.json")
+LOCK_FILE = os.path.join(HOME, "extractor.lock")
+STATUS_KEEP = 30           # so viele Archive in der Statusliste
+STATUS_MAX_AGE = 7 * 86400  # Eintraege nach 7 Tagen entfernen
 RETRY_AFTER = 300  # fehlgeschlagene Archive fruehestens nach 5 min erneut
 
 PART_RE = re.compile(r"\.part(\d+)\.rar$", re.I)
@@ -59,6 +69,65 @@ def save_state(state):
     os.replace(tmp, STATE)
 
 
+def _locked_json(path, update):
+    """JSON-Datei unter Dateisperre lesen, mit update(data) aendern, schreiben."""
+    with open(LOCK_FILE, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        result = update(data)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+        return result
+
+
+def set_status(key, status, msg="", out=""):
+    def upd(data):
+        data[key] = {"name": os.path.relpath(key, ROOT), "status": status,
+                     "msg": msg[-400:], "out": os.path.relpath(out, ROOT) if out else "",
+                     "t": time.time()}
+        now = time.time()
+        for k in [k for k, v in data.items() if now - v.get("t", 0) > STATUS_MAX_AGE]:
+            data.pop(k)
+        for k in sorted(data, key=lambda k: data[k].get("t", 0))[:-STATUS_KEEP]:
+            data.pop(k)
+    _locked_json(STATUS_FILE, upd)
+
+
+def drop_status(keys):
+    def upd(data):
+        for k in keys:
+            data.pop(k, None)
+    _locked_json(STATUS_FILE, upd)
+
+
+def take_requests():
+    """Offene Auftraege der Weboberflaeche holen und aus der Datei entfernen."""
+    def upd(data):
+        reqs = dict(data)
+        data.clear()
+        return reqs
+    if not os.path.exists(REQUEST_FILE):
+        return {}
+    return _locked_json(REQUEST_FILE, upd)
+
+
+def classify(ok, msg):
+    if ok:
+        return "ok"
+    m = msg.lower()
+    if "password" in m:
+        return "password"
+    if "cannot find volume" in m or "missing volume" in m or "unexpected end of archive" in m:
+        return "waiting"
+    return "error"
+
+
 def is_first_volume(name):
     m = PART_RE.search(name)
     return m is None or int(m.group(1)) == 1
@@ -82,24 +151,28 @@ def target_dir(path):
     return os.path.join(d, base)
 
 
-def extract_cmd(path, out):
+def extract_cmd(path, out, password=""):
     if path.lower().endswith(".rar"):
         # x: mit Pfaden, -o-: vorhandene Dateien nicht ueberschreiben,
-        # -p-: nie nach Passwort fragen, -y: alle Rueckfragen mit Ja, -idq: ruhig
-        return ["unrar", "x", "-o-", "-p-", "-y", "-idq", path, out + os.sep]
+        # -p-: nie nach Passwort fragen, -y: alle Rueckfragen mit Ja,
+        # -idcdp: ohne Copyright/"Done"/Prozent, Fehlermeldungen bleiben
+        pw = "-p" + password if password else "-p-"
+        return ["unrar", "x", "-o-", pw, "-y", "-idcdp", path, out + os.sep]
     # -aos: vorhandene Dateien ueberspringen, -p: leeres Passwort statt Rueckfrage,
     # -bso0/-bsp0: keine normale Ausgabe/Fortschritt (Fehler kommen weiter)
-    return ["7zz", "x", "-y", "-aos", "-p", "-bso0", "-bsp0", "-o" + out, path]
+    return ["7zz", "x", "-y", "-aos", "-p" + password, "-bso0", "-bsp0", "-o" + out, path]
 
 
-def extract(path):
+def extract(path, password=""):
     out = target_dir(path)
     existed = os.path.exists(out)
     os.makedirs(out, exist_ok=True)
-    r = subprocess.run(extract_cmd(path, out), stdin=subprocess.DEVNULL,
+    r = subprocess.run(extract_cmd(path, out, password), stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=6 * 3600)
     ok = r.returncode == 0
-    msg = " | ".join(l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip())
+    noise = re.compile(r"^(Extracting|Creating|RAR\d* archive|All OK|.*\s+OK$)")
+    lines = [l.strip() for l in (r.stdout + r.stderr).splitlines()]
+    msg = " | ".join(l for l in lines if l and not noise.match(l))
     if r.returncode == 11 and "password" not in msg.lower():  # unrar: falsches Passwort
         msg = (msg + " | wrong password").strip(" |")
     if not ok and not existed:
@@ -109,6 +182,7 @@ def extract(path):
 
 def scan(state, sizes):
     seen_sizes = {}
+    requests = take_requests()
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = [x for x in dirnames if not x.startswith(".")]
         names = set(filenames)
@@ -131,14 +205,19 @@ def scan(state, sizes):
             if sizes.get(key) != sig:
                 continue  # Groesse noch nicht stabil
             entry = state.get(key)
-            if entry and entry.get("sig") == [list(s) for s in sig]:
+            req = requests.pop(key, None)  # Auftrag von der Weboberflaeche
+            if req is None and entry and entry.get("sig") == [list(s) for s in sig]:
                 if entry.get("ok") or entry.get("final") or time.time() - entry.get("t", 0) < RETRY_AFTER:
                     continue
-            log(f"entpacke {path}")
-            ok, out, msg = extract(path)
+            password = (req or {}).get("password", "")
+            log(f"entpacke {path}" + (" (mit Passwort)" if password else ""))
+            set_status(key, "running")
+            ok, out, msg = extract(path, password)
+            status = classify(ok, msg)
             # Passwort-Archive nicht immer wieder versuchen (erst wenn sich die Datei aendert)
-            final = (not ok) and "password" in msg.lower()
+            final = status == "password"
             state[key] = {"ok": ok, "final": final, "sig": [list(s) for s in sig], "t": time.time()}
+            set_status(key, status, "" if ok else msg, out if ok else "")
             if ok:
                 log(f"fertig -> {out}")
                 if DELETE:
@@ -149,11 +228,20 @@ def scan(state, sizes):
                             log(f"konnte {v} nicht loeschen: {e}")
                     state.pop(key, None)
             else:
-                hint = "passwortgeschuetzt, bitte manuell entpacken" if final else f"neuer Versuch in {RETRY_AFTER // 60} min"
+                hint = ("passwortgeschuetzt, Passwort auf der Link-Opener-Seite eingeben" if final
+                        else f"neuer Versuch in {RETRY_AFTER // 60} min")
                 log(f"FEHLER bei {path}: {msg[-500:] or 'unbekannt'} ({hint})")
             save_state(state)
-    # Eintraege zu nicht mehr vorhandenen Archiven aufraeumen
-    for k in [k for k in state if not os.path.exists(k)]:
+    # Auftraege, die in diesem Durchlauf nicht drankamen (z.B. Groesse noch
+    # nicht stabil), fuer den naechsten Durchlauf zurueckstellen
+    leftover = {k: v for k, v in requests.items() if os.path.exists(k)}
+    if leftover:
+        _locked_json(REQUEST_FILE, lambda data: data.update({**leftover, **data}))
+    # Eintraege zu nicht mehr vorhandenen Archiven aufraeumen. Erfolgreich
+    # entpackte bleiben in der Statusliste stehen, die uebrigen fliegen raus.
+    gone = [k for k in state if not os.path.exists(k)]
+    drop_status([k for k in gone if not state[k].get("ok")])
+    for k in gone:
         state.pop(k)
     return seen_sizes
 

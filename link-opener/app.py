@@ -25,12 +25,14 @@ Umgebungsvariablen:
                     (lokal Standard NOVNC_PORT bzw. 6081, Sidecar: leer = kein Link)
 """
 import base64
+import fcntl
 import html
 import http.client
 import json
 import os
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,6 +43,132 @@ PASSWORD = os.environ.get("PASSWORD", "")
 SOCK = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
 NOVNC_PUBLIC_PORT = os.environ.get("NOVNC_PUBLIC_PORT", "").strip() or (
     "" if TARGET else os.environ.get("NOVNC_PORT", "6081"))
+
+# Dateien des Entpackers (nur im lokalen Modus, gleicher Container)
+_HOME = os.environ.get("HOME", "/data")
+STATUS_FILE = os.path.join(_HOME, "extractor-status.json")
+REQUEST_FILE = os.path.join(_HOME, "extractor-requests.json")
+LOCK_FILE = os.path.join(_HOME, "extractor.lock")
+SHOW_LOCAL = not TARGET  # Downloads/Entpacker nur im gleichen Container sichtbar
+SHOW_EXTRACTOR = SHOW_LOCAL and os.environ.get("EXTRACT_ENABLED", "true").strip().lower() in ("1", "true", "yes", "ja", "on")
+
+
+DOWNLOAD_DIR = os.environ.get("EXTRACT_DIR", "/downloads")
+_dl_lock = threading.Lock()
+_downloads = {}   # Pfad der .crdownload -> Messwerte
+_finished = []    # kuerzlich beendete Downloads
+
+
+def _dl_sampler():
+    """Misst alle 2 s die laufenden Chromium-Downloads (*.crdownload).
+
+    Chromium laedt oft unter "Unconfirmed 12345.crdownload" und benennt die
+    Datei erst am Ende um. Den echten Namen erkennt der Sampler daher erst,
+    wenn im selben Ordner eine neue Datei mit passender Groesse auftaucht.
+    """
+    known = {}  # Ordner -> Dateinamen (ohne .crdownload) beim letzten Durchlauf
+    while True:
+        now = time.time()
+        seen = set()
+        current = {}
+        for dirpath, dirnames, filenames in os.walk(DOWNLOAD_DIR):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            current[dirpath] = {n for n in filenames if not n.endswith(".crdownload")}
+            for n in filenames:
+                if not n.endswith(".crdownload"):
+                    continue
+                path = os.path.join(dirpath, n)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                seen.add(path)
+                with _dl_lock:
+                    d = _downloads.get(path)
+                    if d is None:
+                        _downloads[path] = {"start": now, "size": st.st_size, "t": now,
+                                            "speed": 0.0, "mtime": st.st_mtime}
+                        continue
+                    dt = now - d["t"]
+                    if dt > 0:
+                        inst = max(0.0, (st.st_size - d["size"]) / dt)
+                        d["speed"] = inst if d["speed"] == 0 else 0.6 * d["speed"] + 0.4 * inst
+                    d.update(size=st.st_size, t=now, mtime=st.st_mtime)
+        with _dl_lock:
+            for path in [p for p in _downloads if p not in seen]:
+                d = _downloads.pop(path)
+                dirpath = os.path.dirname(path)
+                new = current.get(dirpath, set()) - known.get(dirpath, set())
+                final = None
+                best = None
+                for n in new:  # neue Datei mit mindestens der zuletzt gemessenen Groesse
+                    try:
+                        size = os.path.getsize(os.path.join(dirpath, n))
+                    except OSError:
+                        continue
+                    if size >= d["size"] and (best is None or size < best):
+                        final, best = os.path.join(dirpath, n), size
+                if final is None:
+                    cand = path[:-len(".crdownload")]
+                    if os.path.exists(cand) and not os.path.basename(cand).startswith("Unconfirmed "):
+                        final = cand
+                done = final is not None
+                name = final if done else path[:-len(".crdownload")]
+                size = os.path.getsize(final) if done else d["size"]
+                _finished.insert(0, {"name": os.path.relpath(name, DOWNLOAD_DIR),
+                                     "state": "done" if done else "cancelled", "size": size,
+                                     "duration": max(1.0, now - d["start"]), "t": now})
+            del _finished[10:]
+            _finished[:] = [f for f in _finished if now - f["t"] < 6 * 3600]
+        known = current
+        time.sleep(2)
+
+
+def read_downloads():
+    now = time.time()
+    with _dl_lock:
+        running = []
+        for path, d in _downloads.items():
+            name = os.path.relpath(path, DOWNLOAD_DIR)[:-len(".crdownload")]
+            unconfirmed = os.path.basename(name).startswith("Unconfirmed ")
+            if now - d["mtime"] > 60:
+                state = "confirm" if unconfirmed and d["size"] == 0 else "stalled"
+            else:
+                state = "running"
+            running.append({"name": "Name folgt am Ende des Downloads" if unconfirmed else name,
+                            "state": state, "size": d["size"],
+                            "speed": d["speed"] if state == "running" else 0,
+                            "duration": now - d["start"]})
+        return sorted(running, key=lambda x: -x["duration"]) + list(_finished)
+
+
+def read_status():
+    try:
+        with open(STATUS_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    items = [dict(v, key=k) for k, v in data.items()]
+    return sorted(items, key=lambda v: v.get("t", 0), reverse=True)
+
+
+def add_request(key, password):
+    """Neuen Versuch beim Entpacker beauftragen (nur fuer bekannte Archive)."""
+    if key not in {i["key"] for i in read_status()}:
+        raise RuntimeError("Unbekanntes Archiv.")
+    with open(LOCK_FILE, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            with open(REQUEST_FILE) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        data[key] = {"password": password}
+        tmp = REQUEST_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, REQUEST_FILE)
 
 # Schritt 1 (als root): Chromium-Hauptprozess ueber die oeffentlich lesbare
 # cmdline finden (der ohne --type=, also nicht Renderer/GPU/Zygote) und
@@ -192,6 +320,21 @@ PAGE = """<!DOCTYPE html>
  .msg{margin-top:16px;padding:12px;border-radius:10px}
  .ok{background:#14532d}.err{background:#7f1d1d}
  small{color:#888;display:block;margin-top:20px;word-break:break-all}
+ h2{font-size:1rem;margin:28px 0 8px;color:#bbb}
+ #ex{list-style:none;padding:0;margin:0}
+ #ex li{background:#1c1c1c;border:1px solid #333;border-radius:10px;padding:10px 12px;margin-bottom:8px}
+ #ex .n{font-weight:600;word-break:break-all}
+ #ex .s{color:#aaa;font-size:.9rem;margin-top:2px;word-break:break-word}
+ #ex form{display:flex;gap:8px;margin-top:8px}
+ #ex form input{padding:10px;font-size:1rem}
+ #ex form button{width:auto;margin:0;padding:10px 14px;font-size:1rem;white-space:nowrap}
+ #ex .empty,#dl .empty{color:#777;background:none;border:0;padding:0}
+ #dl{list-style:none;padding:0;margin:0}
+ #dl li{background:#1c1c1c;border:1px solid #333;border-radius:10px;padding:10px 12px;margin-bottom:8px}
+ #dl .n{font-weight:600;word-break:break-all}
+ #dl .s{color:#aaa;font-size:.9rem;margin-top:2px}
+ #dl .bar{height:4px;border-radius:2px;margin-top:8px;background:linear-gradient(90deg,#3b82f6 30%,#1e3a8a 50%,#3b82f6 70%);background-size:200% 100%;animation:mv 1.2s linear infinite}
+ @keyframes mv{from{background-position:100% 0}to{background-position:-100% 0}}
 </style></head><body>
 <h1>Link in Chromium oeffnen</h1>
 <form method="post" action="./">
@@ -200,8 +343,65 @@ PAGE = """<!DOCTYPE html>
 </form>
 __VNC__
 __MSG__
+__EXTRACTOR__
 <small>Direktaufruf: __BASE__?url=&lt;Link&gt;</small>
 </body></html>"""
+
+EXTRACTOR_HTML = r"""<h2>Downloads</h2>
+<ul id="dl"><li class="empty">Keine laufenden Downloads.</li></ul>
+<div id="exwrap"><h2>Entpacker</h2>
+<ul id="ex"><li class="empty">Noch keine Archive.</li></ul></div>
+<script>
+function fmtB(b){const u=["B","KB","MB","GB","TB"];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++;}
+  return (i?b.toFixed(b<10?2:1):b.toFixed(0)).replace(".",",")+" "+u[i];}
+function fmtT(s){s=Math.round(s);if(s<60)return s+" s";if(s<3600)return Math.floor(s/60)+" min "+(s%60)+" s";
+  return Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";}
+async function loadDl(){
+  try{const r=await fetch("./api/downloads",{cache:"no-store"}); if(!r.ok)return;
+    const items=await r.json(); const ul=document.getElementById("dl"); ul.textContent="";
+    if(!items.length){ul.appendChild(el("li","empty","Keine laufenden Downloads."));return;}
+    for(const d of items){const li=el("li"); li.appendChild(el("div","n",d.name)); let s;
+      if(d.state==="running")s="⬇️ "+fmtB(d.size)+" · "+fmtB(d.speed)+"/s · seit "+fmtT(d.duration);
+      else if(d.state==="stalled")s="⏸️ Steht seit über 1 min · "+fmtB(d.size)+" · seit "+fmtT(d.duration);
+      else if(d.state==="confirm")s="⚠️ Startet nicht – evtl. Nachfrage im Browser (noVNC)";
+      else if(d.state==="done")s="✅ Fertig · "+fmtB(d.size)+" in "+fmtT(d.duration)+" ("+fmtB(d.size/d.duration)+"/s) · "+ago(d.t);
+      else s="❌ Abgebrochen · "+fmtB(d.size)+" · "+ago(d.t);
+      li.appendChild(el("div","s",s)); if(d.state==="running")li.appendChild(el("div","bar"));
+      ul.appendChild(li);}
+  }catch(e){}
+}
+const LABEL = {ok:"\u2705 Entpackt", password:"\ud83d\udd12 Passwort fehlt oder falsch",
+  waiting:"\u23f3 Wartet auf weitere Teile", error:"\u274c Fehler", running:"\u2699\ufe0f Wird entpackt \u2026"};
+function ago(t){const s=Math.max(0,Date.now()/1000-t);
+  if(s<60)return "gerade eben"; if(s<3600)return "vor "+Math.floor(s/60)+" min";
+  if(s<86400)return "vor "+Math.floor(s/3600)+" h"; return "vor "+Math.floor(s/86400)+" Tagen";}
+function el(tag,cls,text){const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e;}
+function form(key,pw){const f=el("form"); f.method="post"; f.action="./extract";
+  const k=el("input"); k.type="hidden"; k.name="key"; k.value=key; f.appendChild(k);
+  if(pw){const p=el("input"); p.name="password"; p.type="text"; p.placeholder="Passwort";
+    p.autocomplete="off"; p.autocapitalize="off"; p.spellcheck=false; p.required=true; f.appendChild(p);}
+  f.appendChild(el("button",null,pw?"Entpacken":"Erneut versuchen")); return f;}
+let busy=false;
+async function load(){
+  if(busy||document.activeElement&&document.activeElement.closest("#ex form"))return;
+  busy=true;
+  try{const r=await fetch("./api/status",{cache:"no-store"}); if(!r.ok)return;
+    const items=await r.json(); const ul=document.getElementById("ex"); ul.textContent="";
+    if(!items.length){ul.appendChild(el("li","empty","Noch keine Archive.")); return;}
+    for(const it of items){const li=el("li");
+      li.appendChild(el("div","n",it.name));
+      let s=(LABEL[it.status]||it.status)+" \u00b7 "+ago(it.t);
+      if(it.status==="ok"&&it.out)s+=" \u2192 "+it.out;
+      li.appendChild(el("div","s",s));
+      if(it.msg&&it.status!=="ok")li.appendChild(el("div","s",it.msg));
+      if(it.status==="password")li.appendChild(form(it.key,true));
+      else if(it.status==="error"||it.status==="waiting")li.appendChild(form(it.key,false));
+      ul.appendChild(li);}
+  }catch(e){}finally{busy=false;}
+}
+load(); setInterval(load,5000);
+loadDl(); setInterval(loadDl,2000);
+</script>"""
 
 
 def clean_url(raw):
@@ -239,6 +439,12 @@ class Handler(BaseHTTPRequestHandler):
         box = f'<div class="msg {"ok" if ok else "err"}">{html.escape(msg)}</div>' if msg else ""
         base = f"http://{html.escape(self.headers.get('Host', ''))}/"
         page = PAGE.replace("__VNC__", self._vnc_link()).replace("__BASE__", base)
+        extra = ""
+        if SHOW_LOCAL:
+            extra = EXTRACTOR_HTML
+            if not SHOW_EXTRACTOR:
+                extra = "<style>#exwrap{display:none}</style>" + extra
+        page = page.replace("__EXTRACTOR__", extra)
         self._send(200, page.replace("__MSG__", box))
 
     def _vnc_link(self):
@@ -271,7 +477,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("WWW-Authenticate", 'Basic realm="link-opener"')
             self.end_headers()
             return
-        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        parts = urllib.parse.urlsplit(self.path)
+        if parts.path == "/api/downloads":
+            body = json.dumps(read_downloads() if SHOW_LOCAL else [])
+            return self._send(200, body, "application/json; charset=utf-8")
+        if parts.path == "/api/status":
+            body = json.dumps(read_status() if SHOW_EXTRACTOR else [])
+            return self._send(200, body, "application/json; charset=utf-8")
+        q = urllib.parse.parse_qs(parts.query)
         if "url" in q:
             return self._handle(q["url"][0])
         self._page()
@@ -283,11 +496,21 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         n = int(self.headers.get("Content-Length", "0"))
-        form = urllib.parse.parse_qs(self.rfile.read(n).decode(errors="replace"))
+        form = urllib.parse.parse_qs(self.rfile.read(n).decode(errors="replace"), keep_blank_values=True)
+        if urllib.parse.urlsplit(self.path).path == "/extract":
+            if not SHOW_EXTRACTOR:
+                return self._page("Entpacker ist nicht aktiv.", ok=False)
+            try:
+                add_request(form.get("key", [""])[0], form.get("password", [""])[0])
+            except Exception as e:
+                return self._page(f"Fehler: {e}", ok=False)
+            return self._page("Auftrag an den Entpacker uebergeben, er startet beim naechsten Durchlauf.", ok=True)
         self._handle(form.get("url", [""])[0])
 
 
 if __name__ == "__main__":
     mode = f"Ziel-Container: {TARGET}" if TARGET else "lokal (gleicher Container)"
     print(f"Link-Opener auf Port {PORT}, {mode}", flush=True)
+    if SHOW_LOCAL:
+        threading.Thread(target=_dl_sampler, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -68,6 +68,21 @@ Optional kann `link-opener/app.py` auch als eigener Container neben einem andere
 Chromium-Container laufen (`TARGET_CONTAINER=<name>`, Docker-Socket gemountet). Dieses
 Repo braucht das nicht.
 
+## Download- und Entpacker-Anzeige
+
+Die Link-Opener-Seite zeigt unter dem Eingabefeld zwei Listen. Sie aktualisieren sich
+von selbst, solange die Seite offen ist:
+
+- **Downloads:** laufende Downloads mit bisher geladener Größe, Geschwindigkeit und Dauer.
+  Fertige und abgebrochene Downloads bleiben einige Stunden stehen.
+  Grenzen: Chromium lädt oft unter `Unconfirmed 12345.crdownload` und benennt die Datei
+  erst am Ende um. Den Namen gibt es deshalb erst nach dem Download, und weil die
+  Gesamtgröße unbekannt ist, gibt es auch keine Prozent- oder Restzeitanzeige.
+- **Entpacker:** die letzten Archive mit Status ✅ entpackt, 🔒 Passwort fehlt oder falsch,
+  ⏳ wartet auf weitere Teile, ❌ Fehler. Bei 🔒 gibt es ein Feld fürs Passwort, bei ⏳ und ❌
+  den Knopf **Erneut versuchen**. Das Passwort landet nur kurz in
+  `/data/extractor-requests.json` und wird nach dem Versuch wieder entfernt.
+
 ## Entpacker
 
 - Überwacht `/downloads` samt Unterordnern. Laufende Downloads (`*.crdownload`) werden
@@ -76,7 +91,9 @@ Repo braucht das nicht.
   nicht überschrieben.
 - Mehrteilige RAR-Archive (`.part1.rar`, `.part01.rar` …) werden über den ersten Teil
   entpackt. Fehlen noch Teile, gibt es einen neuen Versuch, sobald ein Teil dazukommt.
-- Passwortgeschützte Archive werden nur im Log gemeldet und müssen manuell entpackt werden.
+- RAR wird mit `unrar` (RARLAB) entpackt, ZIP und 7z mit 7-Zip. Beide schaffen Dateien über 4 GB.
+- Passwortgeschützte Archive werden nicht automatisch erneut versucht. Das Passwort
+  lässt sich auf der Link-Opener-Seite eingeben.
 - Bei Fehlern werden halb entpackte Reste entfernt. Status und Fehler stehen im Container-Log.
 - Alte RAR-Mehrteiler (`.rar` + `.r00`, `.r01` …) sind ungetestet.
 
