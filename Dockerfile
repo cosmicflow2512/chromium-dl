@@ -1,11 +1,13 @@
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# non-free fuer unrar (offizielles RARLAB-Tool, kann Dateien > 4 GB)
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
         chromium \
         xvfb x11vnc openbox \
         novnc websockify \
-        python3 unar \
+        python3 unrar 7zip \
         tini procps ca-certificates \
         fonts-liberation fonts-noto-core fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*

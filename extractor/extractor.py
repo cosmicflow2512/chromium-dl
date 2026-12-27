@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Entpackt fertige Downloads (zip, rar, 7z) automatisch mit unar.
+"""Entpackt fertige Downloads automatisch: RAR mit unrar (RARLAB),
+ZIP und 7z mit 7-Zip (7zz). Beide koennen Dateien ueber 4 GB.
 
 - Laufende Chromium-Downloads heissen *.crdownload und werden ignoriert.
 - Eine Datei gilt als fertig, wenn ihre Groesse ueber zwei Durchlaeufe gleich bleibt.
@@ -81,19 +82,29 @@ def target_dir(path):
     return os.path.join(d, base)
 
 
+def extract_cmd(path, out):
+    if path.lower().endswith(".rar"):
+        # x: mit Pfaden, -o-: vorhandene Dateien nicht ueberschreiben,
+        # -p-: nie nach Passwort fragen, -y: alle Rueckfragen mit Ja, -idq: ruhig
+        return ["unrar", "x", "-o-", "-p-", "-y", "-idq", path, out + os.sep]
+    # -aos: vorhandene Dateien ueberspringen, -p: leeres Passwort statt Rueckfrage,
+    # -bso0/-bsp0: keine normale Ausgabe/Fortschritt (Fehler kommen weiter)
+    return ["7zz", "x", "-y", "-aos", "-p", "-bso0", "-bsp0", "-o" + out, path]
+
+
 def extract(path):
     out = target_dir(path)
     existed = os.path.exists(out)
-    # -o Zielordner, -s vorhandene Dateien ueberspringen, -D keinen zusaetzlichen
-    # Unterordner anlegen (wir geben den Ordner selbst vor), -q ruhig.
-    # -p "" verhindert, dass unar bei Passwort-Archiven auf Eingabe wartet.
-    cmd = ["unar", "-q", "-s", "-D", "-p", "", "-o", out, path]
-    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6 * 3600)
+    os.makedirs(out, exist_ok=True)
+    r = subprocess.run(extract_cmd(path, out), stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=6 * 3600)
     ok = r.returncode == 0
+    msg = " | ".join(l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip())
+    if r.returncode == 11 and "password" not in msg.lower():  # unrar: falsches Passwort
+        msg = (msg + " | wrong password").strip(" |")
     if not ok and not existed:
         shutil.rmtree(out, ignore_errors=True)  # halb entpackte Reste weg
-    msg = " | ".join(l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip())
-    return ok, out, msg
+    return ok, out, msg or f"Exit-Code {r.returncode}"
 
 
 def scan(state, sizes):

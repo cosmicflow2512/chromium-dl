@@ -10,7 +10,7 @@ Downloads von One-Click-Hostern über einen Unraid-Server. Alles steckt in **ein
 | Entpacker | – | entpackt fertige ZIP-/RAR-/7z-Downloads automatisch |
 
 Basis: Debian bookworm-slim mit Chromium, Xvfb, Openbox, x11vnc, noVNC/websockify,
-Python 3 (nur Standardbibliothek), unar und tini.
+Python 3 (nur Standardbibliothek), unrar (RARLAB, Debian non-free), 7-Zip und tini.
 
 ## Installation auf Unraid
 
